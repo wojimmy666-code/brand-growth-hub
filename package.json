@@ -1,0 +1,32 @@
+{
+  "name": "brand-growth-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI brand growth operating system MVP monorepo.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n WEB,API -c blue,green \"npm run dev -w @bgh/web\" \"npm run dev -w @bgh/api\"",
+    "dev:web": "npm run dev -w @bgh/web",
+    "dev:api": "npm run dev -w @bgh/api",
+    "build": "npm run build -w @bgh/shared && npm run build -w @bgh/api && npm run build -w @bgh/web",
+    "typecheck": "npm run build -w @bgh/shared && npm run typecheck -w @bgh/api && npm run typecheck -w @bgh/web",
+    "lint": "npm run lint -w @bgh/web && npm run lint -w @bgh/api",
+    "prisma:generate": "npm run prisma:generate -w @bgh/api",
+    "prisma:push": "npm run prisma:push -w @bgh/api",
+    "prisma:migrate": "npm run prisma:migrate -w @bgh/api",
+    "db:seed": "npm run db:seed -w @bgh/api"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "concurrently": "^9.1.2",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

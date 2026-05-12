@@ -1,0 +1,413 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           BigInt   @id @default(autoincrement())
+  username     String   @unique @db.VarChar(64)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  displayName  String?  @map("display_name") @db.VarChar(128)
+  roleCode     String   @default("admin") @map("role_code") @db.VarChar(64)
+  status       String   @default("active") @db.VarChar(32)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Project {
+  id             BigInt          @id @default(autoincrement())
+  name           String          @db.VarChar(128)
+  industry       String?         @db.VarChar(64)
+  description    String?
+  targetCustomer String?         @map("target_customer")
+  mainProducts   String?         @map("main_products")
+  brandKeywords  String?         @map("brand_keywords")
+  status         String          @default("active") @db.VarChar(32)
+  createdBy      BigInt?         @map("created_by")
+  updatedBy      BigInt?         @map("updated_by")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+  brandProfile   BrandProfile?
+  accounts       SocialAccount[]
+  accountSnapshots SocialAccountSnapshot[]
+  competitorAccounts CompetitorAccount[]
+  accountAnalysisRuns AccountAnalysisRun[]
+  operationPlans OperationPlan[]
+  assets         Asset[]
+  contentTasks   ContentTask[]
+  calendarItems  CalendarItem[]
+  aiCallLogs     AiCallLog[]
+
+  @@map("projects")
+}
+
+model BrandProfile {
+  id                BigInt   @id @default(autoincrement())
+  projectId         BigInt   @unique @map("project_id")
+  brandName         String?  @map("brand_name") @db.VarChar(128)
+  brandStory        String?  @map("brand_story")
+  coreSellingPoints String?  @map("core_selling_points")
+  targetAudience    String?  @map("target_audience")
+  priceRange        String?  @map("price_range")
+  conversionPath    String?  @map("conversion_path")
+  commonQuestions   String?  @map("common_questions")
+  competitorInfo    String?  @map("competitor_info")
+  contentConstraints String? @map("content_constraints")
+  toneStyle         String?  @map("tone_style")
+  visualStyle       String?  @map("visual_style")
+  extra             Json?
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+  project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("brand_profiles")
+}
+
+model SocialAccount {
+  id             BigInt        @id @default(autoincrement())
+  projectId      BigInt        @map("project_id")
+  platform       String        @db.VarChar(64)
+  accountName    String        @map("account_name") @db.VarChar(128)
+  handle         String?       @db.VarChar(128)
+  externalUserId String?       @map("external_user_id") @db.VarChar(128)
+  homepageUrl    String?       @map("homepage_url")
+  avatarUrl      String?       @map("avatar_url")
+  bio            String?
+  verified       Boolean       @default(false)
+  positioning    String?
+  targetAudience String?       @map("target_audience")
+  contentStyle   String?       @map("content_style")
+  conversionGoal String?       @map("conversion_goal")
+  followerCount  Int           @default(0) @map("follower_count")
+  followingCount Int           @default(0) @map("following_count")
+  contentCount   Int           @default(0) @map("content_count")
+  lastSyncedAt   DateTime?     @map("last_synced_at")
+  dataSource     String?       @map("data_source") @db.VarChar(64)
+  authStatus     String        @default("none") @map("auth_status") @db.VarChar(32)
+  extra          Json?
+  status         String        @default("active") @db.VarChar(32)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contentTasks   ContentTask[]
+  calendarItems  CalendarItem[]
+  aiCallLogs     AiCallLog[]
+  snapshots      SocialAccountSnapshot[]
+  competitorSources CompetitorAccount[] @relation("CompetitorSourceAccount")
+  analysisRuns   AccountAnalysisRun[]
+  operationPlans  OperationPlan[]
+
+  @@index([projectId, platform])
+  @@map("social_accounts")
+}
+
+model SocialAccountSnapshot {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  accountId      BigInt   @map("account_id")
+  platform       String   @db.VarChar(64)
+  accountName    String?  @map("account_name") @db.VarChar(128)
+  handle         String?  @db.VarChar(128)
+  profileUrl     String?  @map("profile_url")
+  avatarUrl      String?  @map("avatar_url")
+  bio            String?
+  followerCount  Int      @default(0) @map("follower_count")
+  followingCount Int      @default(0) @map("following_count")
+  contentCount   Int      @default(0) @map("content_count")
+  verified       Boolean  @default(false)
+  avgEngagement  Decimal? @map("avg_engagement") @db.Decimal(12, 4)
+  rawData        Json?    @map("raw_data")
+  contentSamples Json?    @map("content_samples")
+  source         String   @default("manual") @db.VarChar(64)
+  status         String   @default("success") @db.VarChar(32)
+  errorMessage   String?  @map("error_message")
+  capturedAt     DateTime @default(now()) @map("captured_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  analysisRuns   AccountAnalysisRun[]
+
+  @@index([projectId, accountId, capturedAt])
+  @@map("social_account_snapshots")
+}
+
+model CompetitorAccount {
+  id               BigInt   @id @default(autoincrement())
+  projectId        BigInt   @map("project_id")
+  sourceAccountId  BigInt?  @map("source_account_id")
+  platform         String   @db.VarChar(64)
+  accountName      String   @map("account_name") @db.VarChar(128)
+  profileUrl       String?  @map("profile_url")
+  handle           String?  @db.VarChar(128)
+  reason           String?
+  relationType     String   @default("benchmark") @map("relation_type") @db.VarChar(32)
+  confirmStatus    String   @default("pending") @map("confirm_status") @db.VarChar(32)
+  extra            Json?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceAccount    SocialAccount? @relation("CompetitorSourceAccount", fields: [sourceAccountId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, sourceAccountId])
+  @@map("competitor_accounts")
+}
+
+model AccountAnalysisRun {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  accountId      BigInt   @map("account_id")
+  snapshotId     BigInt?  @map("snapshot_id")
+  runType        String   @map("run_type") @db.VarChar(64)
+  status         String   @default("pending") @db.VarChar(32)
+  input          Json?
+  result         Json?
+  summary        String?
+  errorMessage   String?  @map("error_message")
+  createdBy      BigInt?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  snapshot       SocialAccountSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+  operationPlans OperationPlan[]
+
+  @@index([projectId, accountId, createdAt])
+  @@map("account_analysis_runs")
+}
+
+model OperationPlan {
+  id              BigInt   @id @default(autoincrement())
+  projectId       BigInt   @map("project_id")
+  accountId       BigInt   @map("account_id")
+  analysisRunId   BigInt?  @map("analysis_run_id")
+  title           String   @db.VarChar(255)
+  objective       String?
+  strategySummary String?  @map("strategy_summary")
+  periodStart     DateTime? @map("period_start") @db.Date
+  periodEnd       DateTime? @map("period_end") @db.Date
+  status          String   @default("draft") @db.VarChar(32)
+  rawPlan         Json?    @map("raw_plan")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account         SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  analysisRun     AccountAnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+  items           OperationPlanItem[]
+
+  @@index([projectId, accountId, createdAt])
+  @@map("operation_plans")
+}
+
+model OperationPlanItem {
+  id            BigInt   @id @default(autoincrement())
+  planId        BigInt   @map("plan_id")
+  itemType      String   @map("item_type") @db.VarChar(64)
+  title         String   @db.VarChar(255)
+  description   String?
+  priority      String   @default("medium") @db.VarChar(32)
+  dueDate       DateTime? @map("due_date") @db.Date
+  status        String   @default("todo") @db.VarChar(32)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  plan          OperationPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId, status])
+  @@map("operation_plan_items")
+}
+
+model Asset {
+  id          BigInt   @id @default(autoincrement())
+  projectId   BigInt   @map("project_id")
+  name        String   @db.VarChar(255)
+  assetType   String   @map("asset_type") @db.VarChar(64)
+  fileUrl     String   @map("file_url")
+  storageKey  String?  @map("storage_key")
+  mimeType    String?  @map("mime_type") @db.VarChar(128)
+  fileSize    BigInt?  @map("file_size")
+  tags        String[]
+  description String?
+  aiUsable    Boolean  @default(true) @map("ai_usable")
+  createdBy   BigInt?  @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, assetType])
+  @@map("assets")
+}
+
+model PromptTemplate {
+  id                 BigInt      @id @default(autoincrement())
+  code               String      @unique @db.VarChar(128)
+  name               String      @db.VarChar(128)
+  taskType           String      @map("task_type") @db.VarChar(64)
+  version            String      @default("v1") @db.VarChar(32)
+  systemPrompt       String?     @map("system_prompt")
+  userPromptTemplate String      @map("user_prompt_template")
+  outputSchema       Json?       @map("output_schema")
+  variables          Json?
+  status             String      @default("active") @db.VarChar(32)
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+  aiCallLogs         AiCallLog[]
+
+  @@index([taskType, status])
+  @@map("prompt_templates")
+}
+
+model ContentTask {
+  id               BigInt           @id @default(autoincrement())
+  projectId        BigInt           @map("project_id")
+  accountId        BigInt?          @map("account_id")
+  platform         String?          @db.VarChar(64)
+  contentType      String?          @map("content_type") @db.VarChar(64)
+  contentGoal      String?          @map("content_goal") @db.VarChar(64)
+  title            String?          @db.VarChar(255)
+  topic            String?
+  targetAudience   String?          @map("target_audience")
+  requirement      String?
+  status           String           @default("draft") @db.VarChar(32)
+  publishStatus    String           @default("not_published") @map("publish_status") @db.VarChar(32)
+  approvalStatus   String           @default("not_required") @map("approval_status") @db.VarChar(32)
+  plannedPublishAt DateTime?        @map("planned_publish_at")
+  publishedAt      DateTime?        @map("published_at")
+  score            Decimal?         @db.Decimal(5, 2)
+  extra            Json?
+  createdBy        BigInt?          @map("created_by")
+  updatedBy        BigInt?          @map("updated_by")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+  project          Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account          SocialAccount?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  versions         ContentVersion[]
+  calendarItems    CalendarItem[]
+  metrics          ContentMetric[]
+  reviews          ContentReview[]
+  aiCallLogs       AiCallLog[]
+
+  @@index([projectId, status])
+  @@index([projectId, platform])
+  @@index([plannedPublishAt])
+  @@map("content_tasks")
+}
+
+model ContentVersion {
+  id                 BigInt      @id @default(autoincrement())
+  contentTaskId      BigInt      @map("content_task_id")
+  versionNo          Int         @map("version_no")
+  versionType        String      @default("ai_generated") @map("version_type") @db.VarChar(64)
+  title              String?
+  body               String?
+  script             String?
+  storyboard         Json?
+  imagePrompts       Json?       @map("image_prompts")
+  videoPrompts       Json?       @map("video_prompts")
+  hashtags           String[]
+  cta                String?
+  aiRawOutput        Json?       @map("ai_raw_output")
+  humanEditedOutput  Json?       @map("human_edited_output")
+  isCurrent          Boolean     @default(false) @map("is_current")
+  createdBy          BigInt?     @map("created_by")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  contentTask        ContentTask @relation(fields: [contentTaskId], references: [id], onDelete: Cascade)
+
+  @@index([contentTaskId, isCurrent])
+  @@map("content_versions")
+}
+
+model AiCallLog {
+  id               BigInt          @id @default(autoincrement())
+  requestId        String          @unique @map("request_id") @db.VarChar(128)
+  projectId        BigInt?         @map("project_id")
+  accountId        BigInt?         @map("account_id")
+  contentTaskId    BigInt?         @map("content_task_id")
+  userId           BigInt?         @map("user_id")
+  taskType         String?         @map("task_type") @db.VarChar(64)
+  promptTemplateId BigInt?         @map("prompt_template_id")
+  provider         String?         @db.VarChar(64)
+  modelName        String?         @map("model_name") @db.VarChar(128)
+  inputTokens      Int             @default(0) @map("input_tokens")
+  outputTokens     Int             @default(0) @map("output_tokens")
+  totalTokens      Int             @default(0) @map("total_tokens")
+  estimatedCost    Decimal         @default(0) @map("estimated_cost") @db.Decimal(12, 4)
+  actualCost       Decimal         @default(0) @map("actual_cost") @db.Decimal(12, 4)
+  currency         String          @default("CNY") @db.VarChar(8)
+  status           String?         @db.VarChar(32)
+  errorCode        String?         @map("error_code") @db.VarChar(128)
+  errorMessage     String?         @map("error_message")
+  latencyMs        Int?            @map("latency_ms")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  project          Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  account          SocialAccount?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  contentTask      ContentTask?    @relation(fields: [contentTaskId], references: [id], onDelete: SetNull)
+  promptTemplate   PromptTemplate? @relation(fields: [promptTemplateId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, taskType, createdAt])
+  @@map("ai_call_logs")
+}
+
+model CalendarItem {
+  id            BigInt         @id @default(autoincrement())
+  projectId     BigInt         @map("project_id")
+  accountId     BigInt?        @map("account_id")
+  contentTaskId BigInt?        @map("content_task_id")
+  platform      String?        @db.VarChar(64)
+  plannedDate   DateTime       @map("planned_date") @db.Date
+  plannedTime   DateTime?      @map("planned_time") @db.Time
+  status        String         @default("planned") @db.VarChar(32)
+  note          String?
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account       SocialAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  contentTask   ContentTask?   @relation(fields: [contentTaskId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, plannedDate])
+  @@map("calendar_items")
+}
+
+model ContentMetric {
+  id              BigInt      @id @default(autoincrement())
+  contentTaskId   BigInt      @map("content_task_id")
+  impressions     Int         @default(0)
+  views           Int         @default(0)
+  likes           Int         @default(0)
+  favorites       Int         @default(0)
+  comments        Int         @default(0)
+  shares          Int         @default(0)
+  privateMessages Int         @default(0) @map("private_messages")
+  leads           Int         @default(0)
+  conversions     Int         @default(0)
+  revenue         Decimal     @default(0) @db.Decimal(12, 2)
+  metricDate      DateTime?   @map("metric_date") @db.Date
+  note            String?
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  contentTask     ContentTask @relation(fields: [contentTaskId], references: [id], onDelete: Cascade)
+  reviews         ContentReview[]
+
+  @@index([contentTaskId, metricDate])
+  @@map("content_metrics")
+}
+
+model ContentReview {
+  id             BigInt         @id @default(autoincrement())
+  contentTaskId  BigInt         @map("content_task_id")
+  metricId       BigInt?        @map("metric_id")
+  summary        String?
+  successReason  String?        @map("success_reason")
+  failureReason  String?        @map("failure_reason")
+  nextSuggestions String?       @map("next_suggestions")
+  aiRawOutput    Json?          @map("ai_raw_output")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  contentTask    ContentTask    @relation(fields: [contentTaskId], references: [id], onDelete: Cascade)
+  metric         ContentMetric? @relation(fields: [metricId], references: [id], onDelete: SetNull)
+
+  @@map("content_reviews")
+}
