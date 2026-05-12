@@ -13,7 +13,18 @@ type AccountItem = {
   accountName: string;
   status: string;
   homepageUrl?: string | null;
+  handle?: string | null;
+  avatarUrl?: string | null;
+  bio?: string | null;
+  verified?: boolean;
+  positioning?: string | null;
+  targetAudience?: string | null;
+  contentStyle?: string | null;
+  conversionGoal?: string | null;
   followerCount: number;
+  followingCount?: number;
+  contentCount?: number;
+  extra?: unknown;
 };
 
 type BrandProfile = {

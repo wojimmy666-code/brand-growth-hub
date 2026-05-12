@@ -10,12 +10,19 @@ type AccountRow = Prisma.SocialAccountGetPayload<{
     projectId: true;
     platform: true;
     accountName: true;
+    handle: true;
+    avatarUrl: true;
+    bio: true;
+    verified: true;
     homepageUrl: true;
     positioning: true;
     targetAudience: true;
     contentStyle: true;
     conversionGoal: true;
     followerCount: true;
+    followingCount: true;
+    contentCount: true;
+    dataSource: true;
     extra: true;
     status: true;
     createdAt: true;
@@ -30,11 +37,18 @@ function toAccountResponse(account: AccountRow) {
     platform: account.platform,
     accountName: account.accountName,
     homepageUrl: account.homepageUrl,
+    handle: account.handle,
+    avatarUrl: account.avatarUrl,
+    bio: account.bio,
+    verified: account.verified,
     positioning: account.positioning,
     targetAudience: account.targetAudience,
     contentStyle: account.contentStyle,
     conversionGoal: account.conversionGoal,
     followerCount: account.followerCount,
+    followingCount: account.followingCount,
+    contentCount: account.contentCount,
+    dataSource: account.dataSource,
     extra: account.extra,
     status: account.status,
     createdAt: account.createdAt.toISOString(),
@@ -73,7 +87,8 @@ export class SocialAccountsService {
         contentStyle: dto.contentStyle || null,
         conversionGoal: dto.conversionGoal || null,
         followerCount: dto.followerCount ?? 0,
-        status: dto.status ?? 'active'
+        status: dto.status ?? 'active',
+        extra: dto.extra === undefined ? undefined : (dto.extra as Prisma.InputJsonValue)
       }
     });
 
@@ -106,7 +121,74 @@ export class SocialAccountsService {
         ...(dto.contentStyle !== undefined ? { contentStyle: dto.contentStyle || null } : {}),
         ...(dto.conversionGoal !== undefined ? { conversionGoal: dto.conversionGoal || null } : {}),
         ...(dto.followerCount !== undefined ? { followerCount: dto.followerCount } : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {})
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.extra !== undefined ? { extra: dto.extra as Prisma.InputJsonValue } : {})
+      }
+    });
+
+    return toAccountResponse(updatedAccount);
+  }
+
+  async importPublicProfile(
+    projectId: string,
+    accountId: string,
+    dto: {
+      accountName?: string;
+      homepageUrl?: string;
+      bio?: string;
+      sourceUrl?: string;
+      sourceType?: string;
+      sourceMethod?: string;
+      confidence?: string;
+      followerCountLabel?: string;
+      followingCountLabel?: string;
+      contentCountLabel?: string;
+      contentCountStatus?: string;
+      note?: string;
+    }
+  ) {
+    const parsedProjectId = this.parseProjectId(projectId);
+    const parsedAccountId = this.parseProjectId(accountId);
+    await this.ensureProjectExists(parsedProjectId);
+    const account = await this.prisma.socialAccount.findFirst({
+      where: {
+        id: parsedAccountId,
+        projectId: parsedProjectId
+      }
+    });
+
+    if (!account) {
+      throw new NotFoundException(`Account not found: ${accountId}`);
+    }
+
+    const extra = {
+      ...(this.toPlainObject(account.extra) ?? {}),
+      publicProfile: {
+        sourceUrl: dto.sourceUrl ?? null,
+        sourceType: dto.sourceType ?? 'manual_input',
+        sourceMethod: dto.sourceMethod ?? 'manual_import',
+        confidence: dto.confidence ?? 'unknown',
+        accountName: dto.accountName ?? account.accountName,
+        homepageUrl: dto.homepageUrl ?? account.homepageUrl ?? null,
+        bio: dto.bio ?? account.positioning ?? null,
+        followerCountLabel: dto.followerCountLabel ?? null,
+        followingCountLabel: dto.followingCountLabel ?? null,
+        contentCountLabel: dto.contentCountLabel ?? '待补充',
+        contentCountStatus: dto.contentCountStatus ?? 'pending',
+        note: dto.note ?? null,
+        capturedAt: new Date().toISOString()
+      }
+    };
+
+    const updatedAccount = await this.prisma.socialAccount.update({
+      where: { id: parsedAccountId },
+      data: {
+        accountName: dto.accountName ?? account.accountName,
+        homepageUrl: dto.homepageUrl !== undefined ? dto.homepageUrl || null : account.homepageUrl,
+        bio: dto.bio !== undefined ? dto.bio || null : account.bio,
+        dataSource: 'public_profile_import',
+        lastSyncedAt: new Date(),
+        extra: extra as Prisma.InputJsonValue
       }
     });
 
@@ -134,5 +216,13 @@ export class SocialAccountsService {
     if (!exists) {
       throw new NotFoundException(`Project not found: ${id.toString()}`);
     }
+  }
+
+  private toPlainObject(value: Prisma.JsonValue | null) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+
+    return value as Record<string, unknown>;
   }
 }

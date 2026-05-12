@@ -1,5 +1,7 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AccountIntelligenceWorkbench } from '@/components/projects/account-intelligence-workbench';
+import { DataConnectorPanel } from '@/components/projects/data-connector-panel';
 
 type PageProps = {
   params: Promise<{
@@ -85,6 +87,26 @@ type IntelligenceDashboard = {
     result?: AnalysisResult | null;
     createdAt: string;
   }>;
+  analysisProfiles: Array<{
+    id: string;
+    status: string;
+    confidence: string;
+    summary?: string | null;
+    profileKind: string;
+    profileJson: BusinessAnalysisProfile;
+    sourceSummary?: {
+      sourceType: string;
+      sourceMethod?: string | null;
+      confidence: string;
+      evidenceIds?: string[] | null;
+      analyzedAt: string;
+      notes?: string | null;
+    } | null;
+    missingData?: string[] | null;
+    evidenceIds?: string[] | null;
+    createdAt: string;
+    updatedAt: string;
+  }>;
   operationPlans: Array<{
     id: string;
     title: string;
@@ -102,6 +124,24 @@ type IntelligenceDashboard = {
     summary?: string | null;
     status: string;
     result?: AnalysisResult | null;
+  } | null;
+  latestAnalysisProfile?: {
+    id: string;
+    status: string;
+    confidence: string;
+    summary?: string | null;
+    profileKind: string;
+    profileJson: BusinessAnalysisProfile;
+    sourceSummary?: {
+      sourceType: string;
+      sourceMethod?: string | null;
+      confidence: string;
+      evidenceIds?: string[] | null;
+      analyzedAt: string;
+      notes?: string | null;
+    } | null;
+    missingData?: string[] | null;
+    evidenceIds?: string[] | null;
   } | null;
   latestOperationPlan?: {
     id: string;
@@ -126,6 +166,132 @@ type IntelligenceDashboard = {
   };
 };
 
+type BusinessAnalysisProfile = {
+  identity?: {
+    accountName?: string;
+    accountHandle?: string | null;
+    accountHomepageUrl?: string | null;
+  };
+  sourceSummary?: {
+    sourceType?: string;
+    sourceMethod?: string | null;
+    confidence?: string;
+    evidenceIds?: string[] | null;
+    analyzedAt?: string;
+    notes?: string | null;
+  };
+  audienceProfile?: {
+    primaryAudience?: string;
+    secondaryAudiences?: string[];
+    painPoints?: string[];
+    motivations?: string[];
+    objections?: string[];
+    desiredOutcomes?: string[];
+    decisionStage?: string;
+  };
+  businessProfile?: {
+    businessType?: string;
+    monetizationPaths?: string[];
+    offerTypes?: string[];
+    priceBand?: string;
+    conversionGoal?: string;
+    leadCapturePath?: string;
+    salesModel?: string;
+  };
+  positioningProfile?: {
+    positioningStatement?: string;
+    coreValueProps?: string[];
+    differentiationPoints?: string[];
+    trustMechanisms?: string[];
+    brandTone?: string;
+  };
+  contentProfile?: {
+    contentPillars?: string[];
+    contentFormats?: string[];
+    hookStyles?: string[];
+    ctaStyles?: string[];
+    trustSignals?: string[];
+    frequencyHint?: string;
+  };
+  competitorProfile?: {
+    directCompetitors?: Array<{
+      accountId?: string | null;
+      accountName: string;
+      reason: string;
+    }>;
+    benchmarkAccounts?: Array<{
+      accountName: string;
+      whyBenchmark: string;
+    }>;
+    competitiveEdge?: string;
+  };
+  diagnosis?: {
+    strengths?: string[];
+    weaknesses?: string[];
+    opportunities?: string[];
+    risks?: string[];
+    missingData?: string[];
+  };
+  summary?: {
+    mainConclusion?: string;
+    keyRisks?: string[];
+    keyOpportunities?: string[];
+  };
+  confidence?: {
+    overall?: string;
+    fields?: Record<string, string>;
+  };
+  lifecycle?: {
+    status?: string;
+    updatedAt?: string;
+  };
+};
+
+type DataAcquisitionJob = {
+  id: string;
+  platform: string;
+  targetType: string;
+  sourceType: string;
+  sourceMethod?: string | null;
+  targetUrl?: string | null;
+  status: string;
+  resultSummary?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  completedAt?: string | null;
+};
+
+type DataEvidence = {
+  id: string;
+  evidenceType: string;
+  sourceType: string;
+  sourceMethod?: string | null;
+  confidence: string;
+  confirmedByUser: boolean;
+  title?: string | null;
+  url?: string | null;
+  fileUrl?: string | null;
+  rawText?: string | null;
+  capturedAt: string;
+};
+
+type CompetitorObservation = {
+  id: string;
+  competitorId: string;
+  positioning?: string | null;
+  contentStyle?: string | null;
+  coverStyle?: string | null;
+  conversionPath?: string | null;
+  confidence: string;
+  confirmedByUser: boolean;
+  createdAt: string;
+};
+
+type DashboardLoadResult = {
+  data: IntelligenceDashboard | null;
+  errorMessage: string | null;
+};
+
 async function loadDashboard(projectId: string, accountId: string) {
   const response = await fetch(`${API_BASE_URL}/projects/${projectId}/accounts/${accountId}/intelligence`, {
     cache: 'no-store'
@@ -143,10 +309,90 @@ async function loadDashboard(projectId: string, accountId: string) {
   return payload.data;
 }
 
+async function loadProjectData<T>(path: string) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    cache: 'no-store'
+  });
+
+  if (!response.ok) {
+    return [] as T[];
+  }
+
+  const payload = (await response.json()) as { success: boolean; data: T[] };
+  return payload.data ?? [];
+}
+
+async function loadDashboardSafe(projectId: string, accountId: string): Promise<DashboardLoadResult> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${projectId}/accounts/${accountId}/intelligence`, {
+      cache: 'no-store'
+    });
+
+    if (!response.ok) {
+      if (response.status === 404) {
+        notFound();
+      }
+
+      return {
+        data: null,
+        errorMessage: `加载账号智能面板失败：${response.status}`
+      };
+    }
+
+    const payload = (await response.json()) as { success: boolean; data: IntelligenceDashboard };
+    return {
+      data: payload.data,
+      errorMessage: null
+    };
+  } catch (error) {
+    return {
+      data: null,
+      errorMessage: error instanceof Error ? error.message : '加载账号智能面板失败'
+    };
+  }
+}
+
 export default async function AccountIntelligencePage({ params }: PageProps) {
   const resolved = await params;
-  const dashboard = await loadDashboard(resolved.id, resolved.accountId);
+  const [dashboardResult, acquisitionJobs, evidence, observations] = await Promise.all([
+    loadDashboardSafe(resolved.id, resolved.accountId),
+    loadProjectData<DataAcquisitionJob>(`/projects/${resolved.id}/data-acquisition-jobs`),
+    loadProjectData<DataEvidence>(`/projects/${resolved.id}/data-evidence`),
+    loadProjectData<CompetitorObservation>(`/projects/${resolved.id}/competitor-observations`)
+  ]);
+  if (!dashboardResult.data) {
+    return (
+      <main className="min-h-screen bg-page px-6 py-8">
+        <div className="mx-auto flex max-w-4xl flex-col gap-6">
+          <section className="rounded-lg border border-border bg-white p-8 shadow-card">
+            <p className="text-sm font-semibold text-primary">账号智能分析</p>
+            <h1 className="mt-2 text-2xl font-bold text-text">面板加载失败</h1>
+            <p className="mt-4 text-sm leading-7 text-muted">
+              {dashboardResult.errorMessage || '加载账号智能面板失败。'}
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link
+                href={`/projects/${resolved.id}/accounts/${resolved.accountId}/intelligence`}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white"
+              >
+                刷新重试
+              </Link>
+              <Link
+                href={`/projects/${resolved.id}`}
+                className="rounded-lg border border-border px-4 py-2 text-sm font-semibold text-text"
+              >
+                返回项目页
+              </Link>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  const dashboard = dashboardResult.data;
   const latestResult = dashboard.latestAnalysisRun?.result ?? null;
+  const latestProfile = dashboard.latestAnalysisProfile?.profileJson ?? null;
 
   return (
     <main className="min-h-screen bg-page px-6 py-8">
@@ -172,7 +418,7 @@ export default async function AccountIntelligencePage({ params }: PageProps) {
             <Metric label="快照数" value={String(dashboard.snapshots.length)} />
             <Metric label="对标数" value={String(dashboard.competitors.length)} />
             <Metric label="分析记录" value={String(dashboard.analysisRuns.length)} />
-            <Metric label="运营方案" value={String(dashboard.operationPlans.length)} />
+            <Metric label="商业画像" value={String(dashboard.analysisProfiles.length)} />
           </div>
         </header>
 
@@ -186,6 +432,16 @@ export default async function AccountIntelligencePage({ params }: PageProps) {
               competitors={dashboard.competitors}
             />
 
+            <DataConnectorPanel
+              projectId={dashboard.project.id}
+              accountId={dashboard.account.id}
+              platform={dashboard.account.platform}
+              competitors={dashboard.competitors}
+              acquisitionJobs={acquisitionJobs}
+              evidence={evidence}
+              observations={observations}
+            />
+
             <Panel title="最近分析">
               {dashboard.latestAnalysisRun ? (
                 <div className="space-y-5">
@@ -197,6 +453,22 @@ export default async function AccountIntelligencePage({ params }: PageProps) {
                 </div>
               ) : (
                 <p className="text-sm text-muted">暂无分析记录。请先补齐账号资料和对标账号，再点击“开始分析”。</p>
+              )}
+            </Panel>
+
+            <Panel title="商业画像">
+              {dashboard.latestAnalysisProfile ? (
+                <div className="space-y-5">
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <InfoPill label="状态" value={dashboard.latestAnalysisProfile.status} />
+                    <InfoPill label="置信度" value={dashboard.latestAnalysisProfile.confidence} />
+                    <InfoPill label="画像类型" value={dashboard.latestAnalysisProfile.profileKind} />
+                  </div>
+                  <p className="text-sm leading-7 text-text">{dashboard.latestAnalysisProfile.summary || '暂无画像摘要。'}</p>
+                  <BusinessAnalysisProfileView profile={latestProfile} />
+                </div>
+              ) : (
+                <p className="text-sm text-muted">暂无商业画像。执行一次账号分析后会自动生成。</p>
               )}
             </Panel>
 
@@ -317,6 +589,114 @@ function AnalysisResultView({ result }: { result: AnalysisResult }) {
       />
     </div>
   );
+}
+
+function BusinessAnalysisProfileView({ profile }: { profile: BusinessAnalysisProfile | null }) {
+  if (!profile) {
+    return null;
+  }
+
+  return (
+    <div className="grid gap-4">
+      <ProfileSection title="受众画像">
+        <ProfileLine label="核心人群" value={profile.audienceProfile?.primaryAudience} />
+        <ProfileLine label="痛点" value={joinProfileText(profile.audienceProfile?.painPoints)} />
+        <ProfileLine label="动机" value={joinProfileText(profile.audienceProfile?.motivations)} />
+        <ProfileLine label="异议" value={joinProfileText(profile.audienceProfile?.objections)} />
+        <ProfileLine label="期望结果" value={joinProfileText(profile.audienceProfile?.desiredOutcomes)} />
+        <ProfileLine label="决策阶段" value={profile.audienceProfile?.decisionStage} />
+      </ProfileSection>
+
+      <ProfileSection title="商业模式">
+        <ProfileLine label="业务类型" value={profile.businessProfile?.businessType} />
+        <ProfileLine label="变现路径" value={joinProfileText(profile.businessProfile?.monetizationPaths)} />
+        <ProfileLine label="产品/服务" value={joinProfileText(profile.businessProfile?.offerTypes)} />
+        <ProfileLine label="价格带" value={profile.businessProfile?.priceBand} />
+        <ProfileLine label="转化目标" value={profile.businessProfile?.conversionGoal} />
+        <ProfileLine label="留资路径" value={profile.businessProfile?.leadCapturePath} />
+        <ProfileLine label="销售模型" value={profile.businessProfile?.salesModel} />
+      </ProfileSection>
+
+      <ProfileSection title="定位信息">
+        <ProfileLine label="定位陈述" value={profile.positioningProfile?.positioningStatement} />
+        <ProfileLine label="核心价值" value={joinProfileText(profile.positioningProfile?.coreValueProps)} />
+        <ProfileLine label="差异点" value={joinProfileText(profile.positioningProfile?.differentiationPoints)} />
+        <ProfileLine label="信任机制" value={joinProfileText(profile.positioningProfile?.trustMechanisms)} />
+        <ProfileLine label="品牌语气" value={profile.positioningProfile?.brandTone} />
+      </ProfileSection>
+
+      <ProfileSection title="内容策略">
+        <ProfileLine label="内容支柱" value={joinProfileText(profile.contentProfile?.contentPillars)} />
+        <ProfileLine label="内容形式" value={joinProfileText(profile.contentProfile?.contentFormats)} />
+        <ProfileLine label="标题钩子" value={joinProfileText(profile.contentProfile?.hookStyles)} />
+        <ProfileLine label="CTA" value={joinProfileText(profile.contentProfile?.ctaStyles)} />
+        <ProfileLine label="信任信号" value={joinProfileText(profile.contentProfile?.trustSignals)} />
+        <ProfileLine label="发布节奏" value={profile.contentProfile?.frequencyHint} />
+      </ProfileSection>
+
+      <ProfileSection title="竞争判断">
+        <ProfileLine label="直接对标" value={joinProfileText(profile.competitorProfile?.directCompetitors?.map((item) => item.accountName))} />
+        <ProfileLine label="参考账号" value={joinProfileText(profile.competitorProfile?.benchmarkAccounts?.map((item) => `${item.accountName}：${item.whyBenchmark}`))} />
+        <ProfileLine label="竞争优势" value={profile.competitorProfile?.competitiveEdge} />
+      </ProfileSection>
+
+      <ProfileSection title="诊断结论">
+        <ProfileLine label="优势" value={joinProfileText(profile.diagnosis?.strengths)} />
+        <ProfileLine label="不足" value={joinProfileText(profile.diagnosis?.weaknesses)} />
+        <ProfileLine label="机会" value={joinProfileText(profile.diagnosis?.opportunities)} />
+        <ProfileLine label="风险" value={joinProfileText(profile.diagnosis?.risks)} />
+        <ProfileLine label="待补充信息" value={joinProfileText(profile.diagnosis?.missingData)} />
+      </ProfileSection>
+
+      <ProfileSection title="置信度">
+        <ProfileLine label="主结论" value={profile.summary?.mainConclusion} />
+        <ProfileLine label="关键机会" value={joinProfileText(profile.summary?.keyOpportunities)} />
+        <ProfileLine label="关键风险" value={joinProfileText(profile.summary?.keyRisks)} />
+        <ProfileLine label="总体置信度" value={profile.confidence?.overall} />
+      </ProfileSection>
+    </div>
+  );
+}
+
+function ProfileSection({
+  title,
+  children
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-page p-4">
+      <p className="text-sm font-bold text-text">{title}</p>
+      <div className="mt-3 grid gap-2 text-sm leading-6 text-muted">{children}</div>
+    </div>
+  );
+}
+
+function ProfileLine({ label, value }: { label: string; value?: string | null }) {
+  if (!value) {
+    return null;
+  }
+
+  return (
+    <p>
+      <span className="font-semibold text-text">{label}：</span>
+      <span>{value}</span>
+    </p>
+  );
+}
+
+function InfoPill({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-page px-4 py-3">
+      <p className="text-xs font-semibold text-primary">{label}</p>
+      <p className="mt-1 text-sm font-semibold text-text">{value}</p>
+    </div>
+  );
+}
+
+function joinProfileText(values?: Array<string | null | undefined>) {
+  return (values ?? []).filter(Boolean).join('、');
 }
 
 function ResultBlock({ title, items }: { title: string; items?: Array<string | undefined> }) {

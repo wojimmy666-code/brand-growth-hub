@@ -26,6 +26,29 @@ export class SocialAccountsController {
     return this.socialAccountsService.update(projectId, accountId, dto);
   }
 
+  @Post(':accountId/import-public-profile')
+  importPublicProfile(
+    @Param('projectId') projectId: string,
+    @Param('accountId') accountId: string,
+    @Body()
+    dto: {
+      accountName?: string;
+      homepageUrl?: string;
+      bio?: string;
+      sourceUrl?: string;
+      sourceType?: string;
+      sourceMethod?: string;
+      confidence?: string;
+      followerCountLabel?: string;
+      followingCountLabel?: string;
+      contentCountLabel?: string;
+      contentCountStatus?: string;
+      note?: string;
+    }
+  ) {
+    return this.socialAccountsService.importPublicProfile(projectId, accountId, dto);
+  }
+
   @Post(':accountId/deactivate')
   deactivate(@Param('projectId') projectId: string, @Param('accountId') accountId: string) {
     return this.socialAccountsService.deactivate(projectId, accountId);

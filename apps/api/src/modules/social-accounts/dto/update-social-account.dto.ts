@@ -65,4 +65,8 @@ export class UpdateSocialAccountDto {
   @IsString()
   @IsIn(['active', 'inactive'])
   status?: 'active' | 'inactive';
+
+  @Transform(({ value }) => value)
+  @IsOptional()
+  extra?: unknown;
 }

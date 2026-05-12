@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { AiGatewayService } from '../ai-gateway/ai-gateway.service';
+import { DataConnectorService } from '../data-connectors/data-connector.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AnalyzeAccountDto } from './dto/analyze-account.dto';
 import { CreateCompetitorAccountDto } from './dto/create-competitor-account.dto';
@@ -9,6 +10,7 @@ import { GenerateOperationPlanDto } from './dto/generate-operation-plan.dto';
 import { ResolveAccountUrlDto } from './dto/resolve-account-url.dto';
 import { UpsertAccountSnapshotDto } from './dto/upsert-account-snapshot.dto';
 import { UpdateCompetitorAccountDto } from './dto/update-competitor-account.dto';
+import { AccountAnalysisProfile, ProfileConfidence, ProfileLifecycleStatus } from './account-analysis-profile.types';
 import { normalizeProfileUrl, resolveAccountUrl } from './account-connectors';
 
 type ProjectRow = Prisma.ProjectGetPayload<{
@@ -54,6 +56,22 @@ type AccountRow = Prisma.SocialAccountGetPayload<{
     updatedAt: true;
   };
 }>;
+
+type PublicProfileRow = {
+  sourceUrl?: string | null;
+  sourceType?: string | null;
+  sourceMethod?: string | null;
+  confidence?: string | null;
+  accountName?: string | null;
+  homepageUrl?: string | null;
+  bio?: string | null;
+  followerCountLabel?: string | null;
+  followingCountLabel?: string | null;
+  contentCountLabel?: string | null;
+  contentCountStatus?: string | null;
+  note?: string | null;
+  capturedAt?: string | null;
+};
 
 type SnapshotRow = Prisma.SocialAccountSnapshotGetPayload<{
   select: {
@@ -114,6 +132,27 @@ type AnalysisRunRow = Prisma.AccountAnalysisRunGetPayload<{
     createdBy: true;
     createdAt: true;
     completedAt: true;
+  };
+}>;
+
+type AnalysisProfileRow = Prisma.AccountAnalysisProfileGetPayload<{
+  select: {
+    id: true;
+    projectId: true;
+    accountId: true;
+    analysisRunId: true;
+    snapshotId: true;
+    profileKind: true;
+    status: true;
+    confidence: true;
+    summary: true;
+    profileJson: true;
+    sourceSummary: true;
+    missingData: true;
+    evidenceIds: true;
+    createdBy: true;
+    createdAt: true;
+    updatedAt: true;
   };
 }>;
 
@@ -194,7 +233,8 @@ type PlanResult = {
 export class AccountIntelligenceService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly aiGatewayService: AiGatewayService
+    private readonly aiGatewayService: AiGatewayService,
+    private readonly dataConnectorService: DataConnectorService
   ) {}
 
   async getDashboard(projectId: string, accountId: string) {
@@ -203,7 +243,7 @@ export class AccountIntelligenceService {
     const project = await this.ensureProjectExists(parsedProjectId);
     const account = await this.getAccountOrThrow(parsedProjectId, parsedAccountId);
 
-    const [snapshots, competitors, runs, plans] = await Promise.all([
+    const [snapshots, competitors, runs, plans, profiles] = await Promise.all([
       this.prisma.socialAccountSnapshot.findMany({
         where: { projectId: parsedProjectId, accountId: parsedAccountId },
         orderBy: { capturedAt: 'desc' },
@@ -227,6 +267,11 @@ export class AccountIntelligenceService {
             orderBy: { createdAt: 'asc' }
           }
         }
+      }),
+      this.prisma.accountAnalysisProfile.findMany({
+        where: { projectId: parsedProjectId, accountId: parsedAccountId },
+        orderBy: { createdAt: 'desc' },
+        take: 10
       })
     ]);
 
@@ -236,54 +281,17 @@ export class AccountIntelligenceService {
       snapshots: snapshots.map((item) => this.mapSnapshot(item)),
       competitors: competitors.map((item) => this.mapCompetitor(item)),
       analysisRuns: runs.map((item) => this.mapAnalysisRun(item)),
+      analysisProfiles: profiles.map((item) => this.mapAnalysisProfile(item)),
       operationPlans: plans.map((item) => this.mapPlan(item)),
       latestAnalysisRun: runs[0] ? this.mapAnalysisRun(runs[0]) : null,
+      latestAnalysisProfile: profiles[0] ? this.mapAnalysisProfile(profiles[0]) : null,
       latestOperationPlan: plans[0] ? this.mapPlan(plans[0]) : null,
       capabilities: this.getCapabilities(account.platform)
     };
   }
 
   async resolveAccountUrl(projectId: string, dto: ResolveAccountUrlDto) {
-    const parsedProjectId = this.parseId(projectId, 'project');
-    const project = await this.ensureProjectExists(parsedProjectId);
-    const resolved = resolveAccountUrl(dto.url);
-    const accountName = dto.accountName?.trim() || resolved.accountName;
-    const homepageUrl = normalizeProfileUrl(resolved.profileUrl);
-    let account: AccountRow | null = null;
-
-    if (dto.createAccount) {
-      const existing = await this.findExistingAccount(parsedProjectId, resolved.platform, homepageUrl, resolved.handle);
-      account = existing
-        ? await this.prisma.socialAccount.update({
-            where: { id: existing.id },
-            data: {
-              platform: resolved.platform,
-              accountName,
-              handle: resolved.handle,
-              homepageUrl,
-              dataSource: 'resolved_url',
-              lastSyncedAt: new Date(),
-              authStatus: 'none'
-            }
-          })
-        : await this.prisma.socialAccount.create({
-            data: {
-              projectId: parsedProjectId,
-              platform: resolved.platform,
-              accountName,
-              handle: resolved.handle,
-              homepageUrl,
-              dataSource: 'resolved_url',
-              authStatus: 'none'
-            }
-          });
-    }
-
-    return {
-      project: this.mapProject(project),
-      resolved,
-      account: account ? this.mapAccount(account) : null
-    };
+    return this.dataConnectorService.resolveAccountUrl(projectId, dto);
   }
 
   async syncAccount(projectId: string, accountId: string, dto: UpsertAccountSnapshotDto) {
@@ -486,6 +494,7 @@ export class AccountIntelligenceService {
     const parsedAccountId = this.parseId(accountId, 'account');
     const project = await this.ensureProjectExists(parsedProjectId);
     const account = await this.getAccountOrThrow(parsedProjectId, parsedAccountId);
+    const publicProfile = this.getPublicProfile(account);
     const snapshot = dto.snapshotId
       ? await this.getSnapshotOrThrow(parsedProjectId, parsedAccountId, dto.snapshotId)
       : await this.getLatestSnapshot(parsedProjectId, parsedAccountId);
@@ -498,10 +507,11 @@ export class AccountIntelligenceService {
       taskType: 'content_plan',
       promptTemplateCode: 'account_intelligence_analysis_v1',
       input: {
-        userPrompt: this.buildAnalysisPrompt(project, account, snapshot, competitors, dto.extraInstructions),
+        userPrompt: this.buildAnalysisPrompt(project, account, publicProfile, snapshot, competitors, dto.extraInstructions),
         context: {
           project: this.mapProject(project),
           account: this.mapAccount(account),
+          publicProfile,
           snapshot: snapshot ? this.mapSnapshot(snapshot) : null,
           competitors: competitors.map((item) => this.mapCompetitor(item)),
           extraInstructions: dto.extraInstructions ?? null
@@ -513,30 +523,74 @@ export class AccountIntelligenceService {
       }
     });
 
-    const result = this.parseIntelligenceResult(aiResponse.output.json) ?? this.buildFallbackAnalysis(project, account, snapshot, competitors, dto.extraInstructions);
+    const result =
+      this.parseIntelligenceResult(aiResponse.output.json) ??
+      this.buildFallbackAnalysis(project, account, publicProfile, snapshot, competitors, dto.extraInstructions);
     const status = aiResponse.status === 'success' ? 'success' : 'failed';
     const summary = result.summary;
 
-    const analysisRun = await this.prisma.accountAnalysisRun.create({
-      data: {
-        projectId: parsedProjectId,
-        accountId: parsedAccountId,
-        snapshotId: snapshot?.id,
-        runType: 'account_intelligence_analysis',
-        status,
-        input: {
-          snapshotId: snapshot?.id?.toString() ?? null,
-          competitorIds: competitors.map((item) => item.id.toString()),
-          extraInstructions: dto.extraInstructions ?? null
-        } as Prisma.InputJsonValue,
-        result: result as Prisma.InputJsonValue,
-        summary,
-        errorMessage: aiResponse.error?.message ?? null,
-        completedAt: new Date()
-      }
+    const analysisOutput = await this.prisma.$transaction(async (tx) => {
+      const analysisRun = await tx.accountAnalysisRun.create({
+        data: {
+          projectId: parsedProjectId,
+          accountId: parsedAccountId,
+          snapshotId: snapshot?.id,
+          runType: 'account_intelligence_analysis',
+          status,
+          input: {
+            snapshotId: snapshot?.id?.toString() ?? null,
+            competitorIds: competitors.map((item) => item.id.toString()),
+            extraInstructions: dto.extraInstructions ?? null
+          } as Prisma.InputJsonValue,
+          result: result as Prisma.InputJsonValue,
+          summary,
+          errorMessage: aiResponse.error?.message ?? null,
+          completedAt: new Date()
+        }
+      });
+
+      const analysisProfile = await tx.accountAnalysisProfile.create({
+        data: {
+          projectId: parsedProjectId,
+          accountId: parsedAccountId,
+          analysisRunId: analysisRun.id,
+          snapshotId: snapshot?.id ?? null,
+          profileKind: 'commercial_analysis',
+          status: this.inferProfileLifecycleStatus(status, aiResponse.status),
+          confidence: this.inferProfileConfidence(aiResponse.status, result),
+          summary,
+          profileJson: this.buildAnalysisProfile({
+            project,
+            account,
+            publicProfile,
+            snapshot,
+            competitors,
+            result,
+            analysisRunId: analysisRun.id,
+            status,
+            aiStatus: aiResponse.status,
+            extraInstructions: dto.extraInstructions ?? null
+          }) as Prisma.InputJsonValue,
+          sourceSummary: {
+            sourceType: publicProfile ? 'public_profile_analysis' : snapshot ? 'snapshot_analysis' : 'account_analysis',
+            sourceMethod: aiResponse.status === 'success' ? 'ai_reasoning' : 'fallback_reasoning',
+            confidence: this.inferProfileConfidence(aiResponse.status, result),
+            evidenceIds: this.collectProfileEvidenceIds(publicProfile, snapshot, competitors),
+            analyzedAt: new Date().toISOString(),
+            notes: aiResponse.error?.message ?? null
+          } as Prisma.InputJsonValue,
+          missingData: this.collectMissingProfileData(account, publicProfile, snapshot, competitors) as Prisma.InputJsonValue,
+          evidenceIds: this.collectProfileEvidenceIds(publicProfile, snapshot, competitors) as Prisma.InputJsonValue
+        }
+      });
+
+      return { analysisRun, analysisProfile };
     });
 
-    return this.mapAnalysisRun(analysisRun);
+    return {
+      analysisRun: this.mapAnalysisRun(analysisOutput.analysisRun),
+      analysisProfile: this.mapAnalysisProfile(analysisOutput.analysisProfile)
+    };
   }
 
   async listOperationPlans(projectId: string, accountId: string) {
@@ -806,6 +860,24 @@ export class AccountIntelligenceService {
     };
   }
 
+  private getPublicProfile(account: AccountRow) {
+    const extra = this.toPlainObject(account.extra);
+    const publicProfile = extra?.publicProfile;
+    if (!publicProfile || typeof publicProfile !== 'object' || Array.isArray(publicProfile)) {
+      return null;
+    }
+
+    return publicProfile as PublicProfileRow;
+  }
+
+  private toPlainObject(value: Prisma.JsonValue | null | undefined) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+
+    return value as Record<string, unknown>;
+  }
+
   private mapSnapshot(snapshot: SnapshotRow) {
     return {
       id: snapshot.id.toString(),
@@ -865,6 +937,27 @@ export class AccountIntelligenceService {
       createdBy: run.createdBy?.toString() ?? null,
       createdAt: run.createdAt.toISOString(),
       completedAt: run.completedAt?.toISOString() ?? null
+    };
+  }
+
+  private mapAnalysisProfile(profile: AnalysisProfileRow) {
+    return {
+      id: profile.id.toString(),
+      projectId: profile.projectId.toString(),
+      accountId: profile.accountId.toString(),
+      analysisRunId: profile.analysisRunId?.toString() ?? null,
+      snapshotId: profile.snapshotId?.toString() ?? null,
+      profileKind: profile.profileKind,
+      status: profile.status,
+      confidence: profile.confidence,
+      summary: profile.summary,
+      profileJson: profile.profileJson,
+      sourceSummary: profile.sourceSummary,
+      missingData: profile.missingData,
+      evidenceIds: profile.evidenceIds,
+      createdBy: profile.createdBy?.toString() ?? null,
+      createdAt: profile.createdAt.toISOString(),
+      updatedAt: profile.updatedAt.toISOString()
     };
   }
 
@@ -1034,6 +1127,7 @@ export class AccountIntelligenceService {
   private buildAnalysisPrompt(
     project: ProjectRow,
     account: AccountRow,
+    publicProfile: PublicProfileRow | null,
     snapshot: SnapshotRow | null,
     competitors: CompetitorRow[],
     extraInstructions?: string
@@ -1055,6 +1149,8 @@ export class AccountIntelligenceService {
       `转化目标：${account.conversionGoal ?? '未填写'}`,
       `粉丝数：${account.followerCount}`,
       `内容数：${account.contentCount}`,
+      `publicProfile (highest priority): ${publicProfile ? JSON.stringify(publicProfile, null, 2) : 'none'}`,
+      'Use publicProfile as the primary source and treat snapshots as secondary evidence.',
       `最近快照：${snapshot ? JSON.stringify(this.mapSnapshot(snapshot), null, 2) : '无'}`,
       `对标账号：${JSON.stringify(competitors.map((item) => this.mapCompetitor(item)), null, 2)}`,
       extraInstructions ? `额外要求：${extraInstructions}` : ''
@@ -1066,31 +1162,37 @@ export class AccountIntelligenceService {
   private buildFallbackAnalysis(
     project: ProjectRow,
     account: AccountRow,
+    publicProfile: PublicProfileRow | null,
     snapshot: SnapshotRow | null,
     competitors: CompetitorRow[],
     extraInstructions?: string
   ): IntelligenceResult {
     const missingProfile: string[] = [];
+    const profileName = publicProfile?.accountName ?? account.accountName;
+    const profileBio = publicProfile?.bio ?? account.bio;
+    const resolvedPositioning = account.positioning ?? profileBio ?? project.brandKeywords ?? project.industry ?? null;
+    const resolvedAudience = account.targetAudience ?? project.targetCustomer ?? profileBio ?? null;
+    const resolvedConversionGoal = account.conversionGoal ?? publicProfile?.note ?? null;
     if (!account.bio) missingProfile.push('简介不完整');
     if (!account.avatarUrl) missingProfile.push('头像缺失');
     if (!account.positioning) missingProfile.push('定位不明确');
     if (!account.conversionGoal) missingProfile.push('转化目标未定义');
 
-    const contentPillars = this.deriveContentPillars(account, project);
+    const contentPillars = this.deriveContentPillars({ ...account, contentStyle: account.contentStyle ?? publicProfile?.bio ?? account.positioning ?? account.bio } as AccountRow, project);
     const currentSize = account.followerCount || 0;
     const strengthHint = currentSize > 10000 ? '已有一定粉丝基础，可围绕转化和复用内容体系扩展' : '账号规模较小，适合先打清晰定位和内容栏目';
 
     return {
-      summary: `${account.accountName} 的账号基础已可用于运营，但当前仍有 ${missingProfile.length} 项关键信息需要补齐。`,
+      summary: `${profileName} has usable profile basics, but ${missingProfile.length} key signals still need validation.`, 
       profileDiagnosis: {
-        positioning: account.positioning || `建议围绕 ${project.industry ?? '项目行业'} 重新梳理账号定位。`,
-        audience: account.targetAudience || project.targetCustomer || '建议补全目标受众定义。',
-        conversion: account.conversionGoal || '建议明确主页到私信、表单、店铺或链接的转化路径。'
+        positioning: resolvedPositioning || `Rebuild positioning around ${project.industry ?? 'the project industry'}.`,
+        audience: resolvedAudience || 'Clarify the target audience.',
+        conversion: resolvedConversionGoal || 'Clarify the primary conversion path (DM, form, or store visit).',
       },
       contentDiagnosis: {
         contentPillars,
-        strengths: [strengthHint, `平台为 ${account.platform}，适合匹配该平台的内容表达。`],
-        weaknesses: missingProfile.length ? missingProfile : ['当前账号已有基础配置，但仍需持续补充内容样本。']
+        strengths: [strengthHint, publicProfile?.bio ? 'Public profile bio is available for refinement.' : `Platform ${account.platform} matches this content style.`],
+        weaknesses: missingProfile.length ? missingProfile : ['Need more content samples and public profile signals.']
       },
       competitorBenchmark: {
         findings: competitors.length
@@ -1112,7 +1214,7 @@ export class AccountIntelligenceService {
         ]
       },
       operationPlan: {
-        strategy: account.positioning || `围绕 ${project.industry ?? '项目行业'} 建立清晰账号定位`,
+        strategy: resolvedPositioning || `Build positioning around ${project.industry ?? 'the project industry'}.`,
         cadence: '建议每周 3-5 条内容，先稳定更新再优化节奏',
         contentDirections: contentPillars,
         actions: [
@@ -1316,8 +1418,334 @@ export class AccountIntelligenceService {
             dueDate: item.dueDate ?? null,
             status: item.status ?? 'todo'
           }))
-        : []
+      : []
     };
+  }
+
+  private buildAnalysisProfile(input: {
+    project: ProjectRow;
+    account: AccountRow;
+    publicProfile: PublicProfileRow | null;
+    snapshot: SnapshotRow | null;
+    competitors: CompetitorRow[];
+    result: IntelligenceResult;
+    analysisRunId: bigint;
+    status: string;
+    aiStatus: string;
+    extraInstructions?: string | null;
+  }): AccountAnalysisProfile {
+    const confidence = this.inferProfileConfidence(input.aiStatus, input.result);
+    const evidenceIds = this.collectProfileEvidenceIds(input.publicProfile, input.snapshot, input.competitors, input.analysisRunId);
+    const missingData = this.collectMissingProfileData(input.account, input.publicProfile, input.snapshot, input.competitors);
+    const competitorSummary = input.competitors.map((competitor) => ({
+      accountId: competitor.id.toString(),
+      accountName: competitor.accountName,
+      reason: competitor.reason ?? '已纳入对标参考'
+    }));
+
+    return {
+      identity: {
+        projectId: input.project.id.toString(),
+        accountId: input.account.id.toString(),
+        accountName: input.publicProfile?.accountName ?? input.account.accountName,
+        accountHandle: input.account.handle ?? null,
+        accountHomepageUrl: input.publicProfile?.homepageUrl ?? input.account.homepageUrl ?? null
+      },
+      sourceSummary: {
+        sourceType: input.publicProfile ? 'public_profile_analysis' : input.snapshot ? 'snapshot_analysis' : 'account_analysis',
+        sourceMethod: input.aiStatus === 'success' ? 'ai_reasoning' : 'fallback_reasoning',
+        confidence,
+        evidenceIds,
+        analyzedAt: new Date().toISOString(),
+        notes: input.extraInstructions ?? null
+      },
+      audienceProfile: {
+        primaryAudience: input.result.profileDiagnosis.audience || input.account.targetAudience || input.project.targetCustomer || '待补充',
+        secondaryAudiences: this.splitProfileItems(input.account.targetAudience, input.project.targetCustomer),
+        painPoints: this.deriveProfileClaims([
+          input.result.profileDiagnosis.audience,
+          input.result.gapAnalysis.criticalGaps.join('、'),
+          input.project.description
+        ]),
+        motivations: this.deriveProfileClaims([
+          input.result.summary,
+          input.result.profileDiagnosis.conversion,
+          input.account.conversionGoal
+        ]),
+        objections: this.deriveProfileClaims([
+          ...input.result.gapAnalysis.criticalGaps,
+          input.account.positioning,
+          input.account.contentStyle
+        ]),
+        desiredOutcomes: this.deriveProfileClaims([
+          input.result.profileDiagnosis.conversion,
+          input.account.conversionGoal,
+          input.project.mainProducts
+        ]),
+        decisionStage: this.inferDecisionStage(input.result)
+      },
+      businessProfile: {
+        businessType: this.inferBusinessType(input.project, input.account, input.result),
+        monetizationPaths: this.deriveProfileClaims([
+          input.result.profileDiagnosis.conversion,
+          input.account.conversionGoal,
+          input.result.operationPlan.strategy
+        ]),
+        offerTypes: this.splitProfileItems(input.project.mainProducts, input.account.conversionGoal),
+        priceBand: this.inferPriceBand(input.project, input.account),
+        conversionGoal: input.account.conversionGoal || input.result.profileDiagnosis.conversion || '待补充',
+        leadCapturePath: this.inferLeadCapturePath(input.account, input.result),
+        salesModel: this.inferSalesModel(input.project, input.account, input.result)
+      },
+      positioningProfile: {
+        positioningStatement: input.result.profileDiagnosis.positioning || input.account.positioning || input.project.brandKeywords || '待补充',
+        coreValueProps: this.splitProfileItems(input.project.brandKeywords, input.account.positioning),
+        differentiationPoints: this.deriveProfileClaims([
+          ...input.result.competitorBenchmark.patterns,
+          input.result.gapAnalysis.quickWins.join('、')
+        ]),
+        trustMechanisms: this.deriveProfileClaims([
+          input.result.contentDiagnosis.strengths.join('、'),
+          input.account.bio,
+          input.account.verified ? '已认证' : ''
+        ]),
+        brandTone: input.account.contentStyle || input.project.description || '待补充'
+      },
+      contentProfile: {
+        contentPillars: input.result.contentDiagnosis.contentPillars.length
+          ? input.result.contentDiagnosis.contentPillars
+          : this.deriveContentPillars(input.account, input.project),
+        contentFormats: this.inferContentFormats(input.account, input.result),
+        hookStyles: this.inferHookStyles(input.result),
+        ctaStyles: this.inferCtaStyles(input.result, input.account),
+        trustSignals: this.deriveProfileClaims([
+          ...input.result.contentDiagnosis.strengths,
+          ...input.result.competitorBenchmark.findings,
+          input.account.verified ? '认证背书' : ''
+        ]),
+        frequencyHint: input.result.operationPlan.cadence || '待补充'
+      },
+      competitorProfile: {
+        directCompetitors: competitorSummary,
+        benchmarkAccounts: input.competitors.map((competitor) => ({
+          accountName: competitor.accountName,
+          whyBenchmark: competitor.reason || '同赛道内容和转化参考'
+        })),
+        competitiveEdge: input.result.gapAnalysis.quickWins[0] || input.result.competitorBenchmark.findings[0] || '待补充'
+      },
+      diagnosis: {
+        strengths: input.result.contentDiagnosis.strengths,
+        weaknesses: input.result.contentDiagnosis.weaknesses,
+        opportunities: input.result.gapAnalysis.quickWins,
+        risks: input.result.gapAnalysis.criticalGaps,
+        missingData
+      },
+      summary: {
+        mainConclusion: input.result.summary,
+        keyRisks: input.result.gapAnalysis.criticalGaps,
+        keyOpportunities: input.result.gapAnalysis.quickWins
+      },
+      confidence: {
+        overall: confidence,
+        fields: {
+          audienceProfile: confidence,
+          businessProfile: confidence,
+          positioningProfile: confidence,
+          contentProfile: confidence,
+          competitorProfile: confidence,
+          diagnosis: confidence
+        }
+      },
+      lifecycle: {
+        status: this.inferProfileLifecycleStatus(input.status, input.aiStatus),
+        updatedAt: new Date().toISOString()
+      }
+    };
+  }
+
+  private inferProfileLifecycleStatus(runStatus: string, aiStatus: string): ProfileLifecycleStatus {
+    if (aiStatus === 'success' && runStatus === 'success') {
+      return 'ready';
+    }
+
+    if (aiStatus === 'success') {
+      return 'partial';
+    }
+
+    return 'draft';
+  }
+
+  private inferProfileConfidence(aiStatus: string, result: IntelligenceResult): ProfileConfidence {
+    if (aiStatus === 'success' && result.summary) {
+      return 'high';
+    }
+
+    if (result.summary || result.profileDiagnosis.positioning || result.profileDiagnosis.audience) {
+      return 'medium';
+    }
+
+    return 'low';
+  }
+
+  private collectProfileEvidenceIds(
+    publicProfile: PublicProfileRow | null,
+    snapshot: SnapshotRow | null,
+    competitors: CompetitorRow[],
+    analysisRunId?: bigint
+  ) {
+    const evidenceIds = new Set<string>();
+    if (publicProfile) {
+      evidenceIds.add('public-profile:account');
+      if (publicProfile.sourceUrl) {
+        evidenceIds.add(`public-profile-source:${publicProfile.sourceUrl}`);
+      }
+    }
+    if (analysisRunId) {
+      evidenceIds.add(`analysis-run:${analysisRunId.toString()}`);
+    }
+    if (snapshot) {
+      evidenceIds.add(`snapshot:${snapshot.id.toString()}`);
+    }
+    for (const competitor of competitors) {
+      evidenceIds.add(`competitor:${competitor.id.toString()}`);
+    }
+    return Array.from(evidenceIds);
+  }
+
+  private collectMissingProfileData(
+    account: AccountRow,
+    publicProfile: PublicProfileRow | null,
+    snapshot: SnapshotRow | null,
+    competitors: CompetitorRow[]
+  ) {
+    const missingData: string[] = [];
+    if (!publicProfile?.accountName && !account.accountName) missingData.push('公开资料账号名缺失');
+    if (!publicProfile?.bio && !account.bio && !account.positioning) missingData.push('公开资料简介缺失');
+    if (!publicProfile?.followerCountLabel && !account.followerCount) missingData.push('公开资料粉丝数缺失');
+    if (!publicProfile?.contentCountLabel && !account.contentCount) missingData.push('公开资料内容数缺失');
+    if (!account.positioning) missingData.push('账号定位待补充');
+    if (!account.targetAudience) missingData.push('目标受众待补充');
+    if (!account.conversionGoal) missingData.push('转化目标待补充');
+    if (!account.contentStyle) missingData.push('内容风格待补充');
+    if (!snapshot) missingData.push('缺少最近快照');
+    if (!competitors.length) missingData.push('缺少对标账号样本');
+    return missingData;
+  }
+
+  private splitProfileItems(...values: Array<string | null | undefined>) {
+    return values
+      .flatMap((value) =>
+        String(value ?? '')
+          .split(/[、,，;；\n]/)
+          .map((item) => item.trim())
+      )
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+
+  private deriveProfileClaims(values: Array<string | null | undefined>) {
+    const claims = new Set<string>();
+    for (const value of values) {
+      for (const item of String(value ?? '')
+        .split(/[、,，;；\n]/)
+        .map((part) => part.trim())
+        .filter(Boolean)) {
+        claims.add(item);
+      }
+    }
+    return Array.from(claims).slice(0, 8);
+  }
+
+  private inferDecisionStage(result: IntelligenceResult) {
+    const summary = `${result.summary} ${result.profileDiagnosis.audience} ${result.profileDiagnosis.conversion}`;
+    if (/转化|成交|咨询|留资|私信|下单/.test(summary)) {
+      return '转化';
+    }
+    if (/比较|对比|选择|评估|筛选/.test(summary)) {
+      return '比较';
+    }
+    if (/了解|认知|科普|种草|关注/.test(summary)) {
+      return '认知';
+    }
+    return '未知';
+  }
+
+  private inferBusinessType(project: ProjectRow, account: AccountRow, result: IntelligenceResult) {
+    const summary = `${project.industry ?? ''} ${project.description ?? ''} ${account.positioning ?? ''} ${result.summary}`;
+    if (/门店|招商|加盟/.test(summary)) {
+      return '招商加盟';
+    }
+    if (/咨询|顾问|培训|课程/.test(summary)) {
+      return '知识服务';
+    }
+    if (/电商|商品|带货|成交|下单/.test(summary)) {
+      return '电商销售';
+    }
+    if (/到店|门店|预约|私信/.test(summary)) {
+      return '线索转化';
+    }
+    return '待补充';
+  }
+
+  private inferPriceBand(project: ProjectRow, account: AccountRow) {
+    const summary = `${project.mainProducts ?? ''} ${account.conversionGoal ?? ''}`;
+    if (/高客单|高端|定制|咨询|顾问|培训|课程/.test(summary)) {
+      return '中高客单';
+    }
+    if (/低客单|引流|体验|团购/.test(summary)) {
+      return '低客单';
+    }
+    return '待补充';
+  }
+
+  private inferLeadCapturePath(account: AccountRow, result: IntelligenceResult) {
+    const summary = `${account.conversionGoal ?? ''} ${result.operationPlan.strategy} ${result.summary}`;
+    if (/私信/.test(summary)) return '私信';
+    if (/表单|留资/.test(summary)) return '表单留资';
+    if (/到店|预约/.test(summary)) return '到店预约';
+    if (/链接|小程序|店铺/.test(summary)) return '链接/店铺';
+    return '待补充';
+  }
+
+  private inferSalesModel(project: ProjectRow, account: AccountRow, result: IntelligenceResult) {
+    const summary = `${project.description ?? ''} ${account.conversionGoal ?? ''} ${result.summary}`;
+    if (/招商|加盟/.test(summary)) return '招商加盟';
+    if (/咨询|培训|课程/.test(summary)) return '咨询/知识付费';
+    if (/到店|门店|服务/.test(summary)) return '到店服务';
+    if (/电商|商品/.test(summary)) return '电商成交';
+    return '待补充';
+  }
+
+  private inferContentFormats(account: AccountRow, result: IntelligenceResult) {
+    const formats = new Set<string>();
+    if (account.contentStyle) {
+      formats.add(account.contentStyle);
+    }
+    if (result.contentDiagnosis.contentPillars.length) {
+      formats.add('图文');
+      formats.add('短视频');
+    }
+    return Array.from(formats).slice(0, 6);
+  }
+
+  private inferHookStyles(result: IntelligenceResult) {
+    const styles = new Set<string>();
+    for (const item of [...result.contentDiagnosis.strengths, ...result.competitorBenchmark.findings, ...result.gapAnalysis.quickWins]) {
+      if (/案例|前后对比|结果/.test(item)) styles.add('结果展示');
+      if (/痛点|问题|焦虑/.test(item)) styles.add('痛点切入');
+      if (/科普|方法|步骤/.test(item)) styles.add('知识解释');
+    }
+    return Array.from(styles).slice(0, 6);
+  }
+
+  private inferCtaStyles(result: IntelligenceResult, account: AccountRow) {
+    const ctas = new Set<string>();
+    const summary = `${result.operationPlan.strategy} ${result.summary} ${account.conversionGoal ?? ''}`;
+    if (/私信/.test(summary)) ctas.add('私信咨询');
+    if (/预约|到店/.test(summary)) ctas.add('预约到店');
+    if (/链接|表单|留资/.test(summary)) ctas.add('表单留资');
+    if (/关注|收藏/.test(summary)) ctas.add('关注收藏');
+    return Array.from(ctas).slice(0, 6);
   }
 
   private deriveContentPillars(account: AccountRow, project: ProjectRow) {

@@ -38,11 +38,15 @@ model Project {
   accountSnapshots SocialAccountSnapshot[]
   competitorAccounts CompetitorAccount[]
   accountAnalysisRuns AccountAnalysisRun[]
+  accountAnalysisProfiles AccountAnalysisProfile[]
   operationPlans OperationPlan[]
   assets         Asset[]
   contentTasks   ContentTask[]
   calendarItems  CalendarItem[]
   aiCallLogs     AiCallLog[]
+  dataAcquisitionJobs DataAcquisitionJob[]
+  dataEvidence   DataEvidence[]
+  competitorObservations CompetitorObservation[]
 
   @@map("projects")
 }
@@ -101,7 +105,10 @@ model SocialAccount {
   snapshots      SocialAccountSnapshot[]
   competitorSources CompetitorAccount[] @relation("CompetitorSourceAccount")
   analysisRuns   AccountAnalysisRun[]
+  analysisProfiles AccountAnalysisProfile[]
   operationPlans  OperationPlan[]
+  dataAcquisitionJobs DataAcquisitionJob[]
+  dataEvidence   DataEvidence[]
 
   @@index([projectId, platform])
   @@map("social_accounts")
@@ -132,6 +139,7 @@ model SocialAccountSnapshot {
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
   analysisRuns   AccountAnalysisRun[]
+  analysisProfiles AccountAnalysisProfile[]
 
   @@index([projectId, accountId, capturedAt])
   @@map("social_account_snapshots")
@@ -153,6 +161,7 @@ model CompetitorAccount {
   updatedAt        DateTime @updatedAt @map("updated_at")
   project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   sourceAccount    SocialAccount? @relation("CompetitorSourceAccount", fields: [sourceAccountId], references: [id], onDelete: SetNull)
+  observations     CompetitorObservation[]
 
   @@index([projectId, sourceAccountId])
   @@map("competitor_accounts")
@@ -176,9 +185,37 @@ model AccountAnalysisRun {
   account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
   snapshot       SocialAccountSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
   operationPlans OperationPlan[]
+  analysisProfiles AccountAnalysisProfile[]
 
   @@index([projectId, accountId, createdAt])
   @@map("account_analysis_runs")
+}
+
+model AccountAnalysisProfile {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  accountId      BigInt   @map("account_id")
+  analysisRunId  BigInt?  @map("analysis_run_id")
+  snapshotId     BigInt?  @map("snapshot_id")
+  profileKind    String   @default("commercial_analysis") @map("profile_kind") @db.VarChar(64)
+  status         String   @default("draft") @db.VarChar(32)
+  confidence     String   @default("unknown") @db.VarChar(32)
+  summary        String?
+  profileJson    Json     @map("profile_json")
+  sourceSummary  Json?    @map("source_summary")
+  missingData    Json?    @map("missing_data")
+  evidenceIds    Json?    @map("evidence_ids")
+  createdBy      BigInt?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  analysisRun    AccountAnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+  snapshot       SocialAccountSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, accountId, createdAt])
+  @@index([projectId, profileKind, createdAt])
+  @@map("account_analysis_profiles")
 }
 
 model OperationPlan {
@@ -219,6 +256,83 @@ model OperationPlanItem {
 
   @@index([planId, status])
   @@map("operation_plan_items")
+}
+
+model DataAcquisitionJob {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  accountId      BigInt?  @map("account_id")
+  platform       String   @db.VarChar(64)
+  targetUrl      String?  @map("target_url")
+  targetType     String   @map("target_type") @db.VarChar(64)
+  sourceType     String   @map("source_type") @db.VarChar(64)
+  sourceMethod   String?  @map("source_method") @db.VarChar(64)
+  status         String   @default("pending") @db.VarChar(32)
+  requestedBy    BigInt?  @map("requested_by")
+  requestPayload Json?    @map("request_payload")
+  resultSummary  String?  @map("result_summary")
+  errorMessage   String?  @map("error_message")
+  createdAt      DateTime @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account        SocialAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  evidence       DataEvidence[]
+
+  @@index([projectId, status])
+  @@index([projectId, accountId, createdAt])
+  @@map("data_acquisition_jobs")
+}
+
+model DataEvidence {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  jobId          BigInt?  @map("job_id")
+  accountId      BigInt?  @map("account_id")
+  evidenceType   String   @map("evidence_type") @db.VarChar(64)
+  sourceType     String   @default("manual_input") @map("source_type") @db.VarChar(64)
+  sourceMethod   String?  @map("source_method") @db.VarChar(64)
+  confidence     String   @default("unknown") @db.VarChar(32)
+  confirmedByUser Boolean  @default(false) @map("confirmed_by_user")
+  title          String?  @db.VarChar(255)
+  url            String?
+  fileUrl        String?  @map("file_url")
+  rawText        String?  @map("raw_text")
+  rawJson        Json?    @map("raw_json")
+  capturedAt     DateTime @default(now()) @map("captured_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job            DataAcquisitionJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  account        SocialAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, evidenceType])
+  @@index([projectId, accountId, capturedAt])
+  @@map("data_evidence")
+}
+
+model CompetitorObservation {
+  id             BigInt   @id @default(autoincrement())
+  projectId      BigInt   @map("project_id")
+  competitorId   BigInt   @map("competitor_id")
+  jobId          BigInt?  @map("job_id")
+  positioning    String?
+  contentStyle   String?  @map("content_style")
+  topicPatterns  Json?    @map("topic_patterns")
+  titlePatterns  Json?    @map("title_patterns")
+  coverStyle     String?  @map("cover_style")
+  conversionPath String?  @map("conversion_path")
+  strengths      Json?
+  weaknesses     Json?
+  evidenceIds    Json?    @map("evidence_ids")
+  sourceType     String   @default("browser_observation") @map("source_type") @db.VarChar(64)
+  sourceMethod   String?  @map("source_method") @db.VarChar(64)
+  confidence     String   @default("unknown") @db.VarChar(32)
+  confirmedByUser Boolean  @default(false) @map("confirmed_by_user")
+  createdAt      DateTime @default(now()) @map("created_at")
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  competitor     CompetitorAccount @relation(fields: [competitorId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, competitorId])
+  @@map("competitor_observations")
 }
 
 model Asset {

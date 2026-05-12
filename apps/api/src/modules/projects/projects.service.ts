@@ -128,7 +128,19 @@ export class ProjectsService {
         accountName: account.accountName,
         status: account.status,
         homepageUrl: account.homepageUrl,
-        followerCount: account.followerCount
+        handle: account.handle,
+        avatarUrl: account.avatarUrl,
+        bio: account.bio,
+        verified: account.verified,
+        positioning: account.positioning,
+        targetAudience: account.targetAudience,
+        contentStyle: account.contentStyle,
+        conversionGoal: account.conversionGoal,
+        followerCount: account.followerCount,
+        followingCount: account.followingCount,
+        contentCount: account.contentCount,
+        dataSource: account.dataSource,
+        extra: account.extra
       })),
       brandProfile: project.brandProfile
         ? {
